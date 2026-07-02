@@ -163,6 +163,7 @@
     if (kkagent === 'true' || !url.startsWith(baseUrl)) {
         url = baseUrl + 'getCorsFile?urlPath=' + encodeURIComponent(Base64.encode(url))+ "&key=${kkkey}";
     }
+    console.log('[preview] page init, url=', url, 'baseUrl=', baseUrl, 'kkagent=', kkagent);
 
     let mask = document.getElementById("lucky-mask-demo");
     let loadingOverlay = document.getElementById("loading-overlay");
@@ -204,6 +205,7 @@
 
     // 异步加载Excel文件
     async function loadTextAsync() {
+        console.log('[preview] loadTextAsync START');
         if (isLoading) return;
 
         isLoading = true;
@@ -214,6 +216,7 @@
 
             const value = url;
             const name = '${file.name}';
+            console.log('[preview] loadTextAsync params, value=', value, 'name=', name);
 
             if (!value) {
                 showError('文件URL为空');
@@ -225,11 +228,15 @@
             // 使用异步方式加载
             await new Promise(resolve => setTimeout(resolve, 100)); // 给UI更新一点时间
 
+            console.log('[preview] before transformWithWorker');
             const exportJson = await transformWithWorker(value, name);
+            console.log('[preview] transformWithWorker DONE, sheets=', exportJson && exportJson.sheets && exportJson.sheets.length);
 
             updateProgress(80);
 
+            console.log('[preview] before createLuckysheet');
             await createLuckysheet(exportJson);
+            console.log('[preview] createLuckysheet DONE');
 
             updateProgress(100);
 
@@ -240,7 +247,7 @@
             }, 500);
 
         } catch (error) {
-            console.error('加载Excel失败:', error);
+            console.error('[preview] loadTextAsync FAILED:', error);
             showError('加载失败: ' + error.message);
             isLoading = false;
         }
@@ -249,8 +256,10 @@
     function transformWithWorker(value, name) {
         return new Promise((resolve, reject) => {
             updateProgress(50);
+            console.log('[preview] transformWithWorker START, hasWorker=', !!window.Worker);
 
             if (!window.Worker) {
+                console.log('[preview] no window.Worker, fallback main thread');
                 transformOnMainThread(value, name, resolve, reject);
                 return;
             }
@@ -258,7 +267,9 @@
             let worker;
             try {
                 worker = new Worker('xlsx/luckyexcel-worker.js');
+                console.log('[preview] worker created');
             } catch (error) {
+                console.warn('[preview] new Worker failed:', error);
                 transformOnMainThread(value, name, resolve, reject);
                 return;
             }
@@ -270,13 +281,12 @@
                 }
                 settled = true;
                 worker.terminate();
-                if (error) {
-                    console.warn('Excel Worker转换失败，回退主线程转换:', error);
-                }
+                console.warn('[preview] worker fallback to main thread, error=', error);
                 transformOnMainThread(value, name, resolve, reject);
             };
 
             worker.onmessage = function(event) {
+                console.log('[preview] worker.onmessage', event.data);
                 const data = event.data || {};
 
                 if (data.type === 'success') {
@@ -292,9 +302,11 @@
             };
 
             worker.onerror = function(error) {
+                console.error('[preview] worker.onerror', error);
                 fallbackToMainThread(error && error.message ? error.message : error);
             };
 
+            console.log('[preview] postMessage to worker');
             worker.postMessage({
                 url: value,
                 name: name
@@ -303,8 +315,10 @@
     }
 
     function transformOnMainThread(value, name, resolve, reject) {
+        console.log('[preview] transformOnMainThread START, url=', value);
         try {
             LuckyExcel.transformExcelToLuckyByUrl(value, name, function(exportJson, luckysheetfile) {
+                console.log('[preview] LuckyExcel success, sheets=', exportJson && exportJson.sheets && exportJson.sheets.length);
                 if (!exportJson || !exportJson.sheets || exportJson.sheets.length === 0) {
                     reject(new Error("读取excel文件内容失败!"));
                     return;
@@ -312,18 +326,23 @@
 
                 resolve(exportJson);
             }, function(error) {
+                console.error('[preview] LuckyExcel error:', error);
                 reject(error);
             });
         } catch (error) {
+            console.error('[preview] transformOnMainThread throw:', error);
             reject(error);
         }
     }
 
     function createLuckysheet(exportJson) {
         return new Promise((resolve, reject) => {
+            console.log('[preview] createLuckysheet START');
             requestAnimationFrame(() => {
                 try {
+                    console.log('[preview] createLuckysheet raf callback, sheets count=', exportJson.sheets.length);
                     window.luckysheet.destroy();
+                    console.log('[preview] luckysheet.destroy() done, before create()');
                     window.luckysheet.create({
                         container: 'luckysheet',
                         lang: "zh",
@@ -354,14 +373,17 @@
                         // 添加加载完成的回调
                         hook: {
                             workbookCreateAfter: function() {
+                                console.log('[preview] luckysheet hook workbookCreateAfter');
                                 resolve();
                             }
                         }
                     });
+                    console.log('[preview] luckysheet.create() returned');
 
                     updateProgress(90);
 
                 } catch (err) {
+                    console.error('[preview] createLuckysheet throw:', err);
                     reject(err);
                 }
             });
@@ -370,8 +392,10 @@
 
     // 页面加载完成后开始异步加载
     document.addEventListener('DOMContentLoaded', function() {
+        console.log('[preview] DOMContentLoaded');
         // 延迟一点时间开始加载，确保DOM完全加载
         setTimeout(() => {
+            console.log('[preview] setTimeout fired, call loadTextAsync');
             loadTextAsync();
         }, 100);
     });

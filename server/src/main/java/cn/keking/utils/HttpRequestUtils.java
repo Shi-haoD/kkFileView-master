@@ -266,12 +266,20 @@ public class HttpRequestUtils {
 
         String finalUrlStr = url.toString();
         RequestCallback requestCallback = createRequestCallback(finalUrlStr, fileAttribute);
+        long execStartMs = System.currentTimeMillis();
+        String execThread = Thread.currentThread().getName();
+        logger.info("[executeHttpRequest] START url={} thread={}", finalUrlStr, execThread);
 
         try {
             restTemplate.execute(url.toURI(), HttpMethod.GET, requestCallback, response -> {
                 FileResponseWrapper wrapper = new FileResponseWrapper();
                 wrapper.setInputStream(response.getBody());
                 wrapper.setContentType(WebUtils.headersType(response));
+                logger.info("[executeHttpRequest] 已收到响应 url={} thread={} status={} contentType={} 耗时={}ms",
+                        finalUrlStr, execThread,
+                        response.getStatusCode(),
+                        wrapper.getContentType(),
+                        System.currentTimeMillis() - execStartMs);
 
                 try {
                     handler.handleResponse(wrapper);
@@ -292,7 +300,11 @@ public class HttpRequestUtils {
                 }
                 return null;
             });
+            logger.info("[executeHttpRequest] END url={} thread={} 总耗时={}ms",
+                    finalUrlStr, execThread, System.currentTimeMillis() - execStartMs);
         } catch (Exception e) {
+            logger.error("[executeHttpRequest] FAILED url={} thread={} 耗时={}ms",
+                    finalUrlStr, execThread, System.currentTimeMillis() - execStartMs, e);
             // 如果是客户端中断连接，不再记录为错误
             if (isClientAbortException(e)) {
                 if (logger.isDebugEnabled()) {

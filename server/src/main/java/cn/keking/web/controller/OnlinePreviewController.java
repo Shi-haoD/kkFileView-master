@@ -190,13 +190,21 @@ public class OnlinePreviewController {
         }
 
         FileAttribute fileAttribute = fileHandlerService.getFileAttribute(urlPath, req);
-        logger.info("读取跨域文件url：{}", urlPath);
+        final long corsStartMs = System.currentTimeMillis();
+        final String corsThread = Thread.currentThread().getName();
+        final String corsUrlPath = urlPath; // 锁定为final，避免lambda捕获非final变量
+        logger.info("[getCorsFile] START url={} thread={} fileName={} suffix={}",
+                corsUrlPath, corsThread, fileAttribute.getName(), fileAttribute.getSuffix());
 
         if (!isFtpUrl(url)) {
             // HTTP/HTTPS 处理（修复：不关闭共享的 CloseableHttpClient）
             CloseableHttpClient httpClient = HttpRequestUtils.createConfiguredHttpClient();
             try {
-                HttpRequestUtils.executeHttpRequest(url, httpClient, fileAttribute, responseWrapper -> IOUtils.copy(responseWrapper.getInputStream(), response.getOutputStream()));
+                logger.info("[getCorsFile] before executeHttpRequest url={} thread={}", corsUrlPath, corsThread);
+                HttpRequestUtils.executeHttpRequest(url, httpClient, fileAttribute,
+                        responseWrapper -> handleCorsResponse(responseWrapper, response, corsUrlPath, corsThread));
+                logger.info("[getCorsFile] executeHttpRequest返回 url={} thread={} 总耗时={}ms",
+                        urlPath, corsThread, System.currentTimeMillis() - corsStartMs);
             } catch (HttpClientErrorException e) {
                 // 捕获 HTTP 4xx 错误（如 404）
                 logger.error("HTTP 请求失败，状态码：{}，url：{}", e.getStatusCode(), urlPath);
@@ -250,6 +258,30 @@ public class OnlinePreviewController {
                 IOUtils.closeQuietly(inputStream);
             }
         }
+        logger.info("[getCorsFile] END url={} thread={} 总耗时={}ms",
+                urlPath, corsThread, System.currentTimeMillis() - corsStartMs);
+    }
+
+    /**
+     * /getCorsFile 的 HTTP 分支响应处理：把下载到的字节流原样回写给浏览器，
+     * 同时打印分段日志（begin copy / copy完成 / copy异常），便于定位卡点。
+     */
+    private void handleCorsResponse(HttpRequestUtils.FileResponseWrapper responseWrapper,
+                                   HttpServletResponse response,
+                                   String urlPath,
+                                   String corsThread) throws Exception {
+        long copyStart = System.currentTimeMillis();
+        logger.info("[getCorsFile] begin copy url={} thread={} contentType={}",
+                urlPath, corsThread, responseWrapper.getContentType());
+        try {
+            IOUtils.copy(responseWrapper.getInputStream(), response.getOutputStream());
+        } catch (Exception copyEx) {
+            logger.error("[getCorsFile] copy异常 url={} thread={} 耗时={}ms",
+                    urlPath, corsThread, System.currentTimeMillis() - copyStart, copyEx);
+            throw copyEx;
+        }
+        logger.info("[getCorsFile] copy完成 url={} thread={} 耗时={}ms",
+                urlPath, corsThread, System.currentTimeMillis() - copyStart);
     }
 
     /**
@@ -274,7 +306,7 @@ public class OnlinePreviewController {
         } catch (Exception ex) {
             String errorMsg = "Url解析错误";
             logger.info("{}，url：{}", errorMsg, url);
-            return errorMsg;
+            return errorMsg;    
         }
 
         //2. 验证访问权限
